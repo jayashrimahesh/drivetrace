@@ -1,14 +1,13 @@
+
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "directories": {
-    "test": "tests"
-  },
+  "description": "DriveTrace Connected Vehicle Data Reliability Platform",
+  "main": "src/app.js",
   "scripts": {
+    "start": "node src/app.js",
     "test": "jest"
-},
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",

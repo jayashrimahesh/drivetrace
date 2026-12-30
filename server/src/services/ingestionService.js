@@ -42,7 +42,6 @@ async function ingestTelemetry(source, payload) {
     const validation = validateTelemetry(data);
 
     if (!validation.valid) {
-
         await pool.query(
             `INSERT INTO rejected_events
              (source, vehicle_id, payload, reason)
@@ -74,11 +73,26 @@ async function ingestTelemetry(source, payload) {
     try {
         await client.query("BEGIN");
 
-        // 5. Check latest vehicle state
+        // 5. Lock this vehicle's ingestion transaction.
+        // This also works when vehicle_state has no row yet.
+        const lockKey = JSON.stringify([
+            source,
+            data.vehicle_id
+        ]);
+
+        await client.query(
+            `SELECT pg_advisory_xact_lock(
+                hashtextextended($1, 0)
+            )`,
+            [lockKey]
+        );
+
+        // 6. Check latest vehicle state
         const stateResult = await client.query(
             `SELECT last_event_time
              FROM vehicle_state
-             WHERE source = $1 AND vehicle_id = $2
+             WHERE source = $1
+             AND vehicle_id = $2
              FOR UPDATE`,
             [source, data.vehicle_id]
         );
@@ -93,7 +107,7 @@ async function ingestTelemetry(source, payload) {
             isOutOfOrder = eventTime < latestTime;
         }
 
-        // 6. Store event and prevent duplicates
+        // 7. Store event and prevent duplicates
         const insertResult = await client.query(
             `INSERT INTO events (
                 source,
@@ -132,7 +146,7 @@ async function ingestTelemetry(source, payload) {
             ]
         );
 
-        // 7. Handle duplicate event
+        // 8. Handle duplicate event
         if (insertResult.rows.length === 0) {
 
             await client.query(
@@ -156,7 +170,7 @@ async function ingestTelemetry(source, payload) {
 
         const eventId = insertResult.rows[0].id;
 
-        // 8. Update latest vehicle state
+        // 9. Update latest vehicle state
         // Older events cannot overwrite newer state.
         await client.query(
             `INSERT INTO vehicle_state (
@@ -215,7 +229,7 @@ async function ingestTelemetry(source, payload) {
             ]
         );
 
-        // 9. Generate overheating alert
+        // 10. Generate overheating alert
         if (
             data.engine_temp_c !== null &&
             data.engine_temp_c !== undefined &&
@@ -233,7 +247,7 @@ async function ingestTelemetry(source, payload) {
             );
         }
 
-        // 10. Generate low battery alert
+        // 11. Generate low battery alert
         if (
             data.battery_v !== null &&
             data.battery_v !== undefined &&
@@ -251,8 +265,7 @@ async function ingestTelemetry(source, payload) {
             );
         }
 
-        
-        // 11. Detect sudden speed jumps
+        // 12. Detect sudden speed jumps
         if (
             data.speed_kmh !== null &&
             data.speed_kmh !== undefined
@@ -306,7 +319,7 @@ async function ingestTelemetry(source, payload) {
             }
         }
 
-        // 12. Commit all database changes together
+        // 13. Commit all database changes together
         await client.query("COMMIT");
 
         return {
